@@ -13,5 +13,5 @@
 <https://www.scirp.org/journal/paperinformation?paperid=49054>
 <https://medium.com/@tomgrek/evolving-game-of-life-neural-networks-chaos-and-complexity-94b509bc7aa8>
 <https://github.com/lkwilson/Conways-Game-Of-Life-AI>
-
+<https://github.com/gabstoyanova/Game-Of-Life-Project>
 
