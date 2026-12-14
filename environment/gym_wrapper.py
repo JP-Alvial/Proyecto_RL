@@ -20,10 +20,19 @@ class GameOfLifeGymEnv(gym.Env):
                                             shape=(grid_size, grid_size),  
                                             dtype=np.int8)  
   
-    def reset(self, seed=None, options=None):  
-        super().reset(seed=seed)  
-        obs = self.env.reset().copy()  
-        return obs.astype(np.int8), {}          # (obs, info)  
+    def reset(self, rng=None):
+        if rng is None:
+            rng = np.random.default_rng(self.seed)
+
+        self.generation = 0
+        self.state = (
+            rng.random((self.grid_size, self.grid_size)) < self.density
+        ).astype(np.int8)
+
+        if self.save_states:
+            self.states = [self.state.copy()]
+
+        return self.state
   
     def step(self, action):  
         if action == self.grid_size ** 2:       # última acción = no-op  

@@ -3,6 +3,11 @@
 
 # Proyecto para RL
 
+1. Obtener gráficas de como funciona el original
+2. Modificar el ambiente para adaptarlo a Gym
+3. Hacer nuevo DQN
+4. Probar distintas recompensas
+5. 
 
 
 ## Links y referencias
