@@ -2,7 +2,7 @@ import gymnasium as gym
 from gymnasium import spaces  
 import numpy as np  
 import import_ipynb  
-from environment import GameOfLifeEnv   
+from environments.environment import GameOfLifeEnv 
   
 class GameOfLifeGymEnv(gym.Env):  
     metadata = {"render_modes": ["human"]}  
