@@ -158,7 +158,7 @@ def train(agent, args, models_dir):
             if c.anneal_lr:
                 agent.set_lr_fraction(1.0 - (update - 1) / n_updates)
 
-            # ---------- 1) Recolección de experiencia ----------
+            # Recolección de experiencia 
             buf.reset()
             while not buf.full:
                 actions, logp, values = agent.act(obs)
@@ -178,21 +178,21 @@ def train(agent, args, models_dir):
 
                 for i in np.where(done)[0]:
                     recent_returns.append(float(ep_ret[i]))
-                    history["episode_returns"].append(float(ep_ret[i]))   # <-- GRÁFICO
+                    history["episode_returns"].append(float(ep_ret[i]))  
                     ep_ret[i] = 0.0
 
             # GAE y actualización PPO
             buf.compute_gae(agent.value(obs))
             stats = agent.update(buf)
-            history["upd_t"].append(timesteps)                            # <-- GRÁFICO
-            history["entropy"].append(stats["entropy"])                   # <-- GRÁFICO
+            history["upd_t"].append(timesteps)                        
+            history["entropy"].append(stats["entropy"])              
 
             # Evaluación periódica y  mejor modelo
             if timesteps >= next_eval:
                 res = evaluate(agent, eval_env, args.eval_episodes, args.seed + 10_000)
-                history["eval_t"].append(timesteps)                       # <-- GRÁFICO
-                history["eval_mean"].append(float(res.mean()))            # <-- GRÁFICO
-                history["eval_std"].append(float(res.std()))              # <-- GRÁFICO
+                history["eval_t"].append(timesteps)                       
+                history["eval_mean"].append(float(res.mean()))            
+                history["eval_std"].append(float(res.std()))             
                 if res.mean() > best_mean:             # solo se guarda si mejora
                     best_mean = float(res.mean())
                     agent.save(models_dir / "best" / "best_model.pt")
@@ -210,7 +210,7 @@ def train(agent, args, models_dir):
     finally:
         vec.close()
         eval_env.close()
-    return history                                                        # <-- GRÁFICO
+    return history                                                        
 
 
 def main():
@@ -237,7 +237,7 @@ def main():
     if a.eval_freq <= 0 or a.eval_episodes <= 0:
         p.error("eval-freq y eval-episodes deben ser positivos")
 
-    output_dir = Path(a.output)                                           # <-- GRÁFICO
+    output_dir = Path(a.output)                                           
     models = output_dir / "models"
     (models / "best").mkdir(parents=True, exist_ok=True)
 
@@ -248,10 +248,10 @@ def main():
     print(f"Entrenando {a.total_timesteps:,} timesteps en {agent.device} "
           f"({cfg.n_envs} entornos)")
 
-    history = train(agent, a, models)                                     # <-- GRÁFICO
+    history = train(agent, a, models)                                    
 
     agent.save(models / "ppo_final.pt")
-    plot_training(history, output_dir)                                    # <-- GRÁFICO
+    plot_training(history, output_dir)                                   
     print("Modelo final:", models / "ppo_final.pt")
     print("Mejor modelo:", models / "best" / "best_model.pt")
 
