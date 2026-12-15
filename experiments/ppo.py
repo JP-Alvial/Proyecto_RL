@@ -153,6 +153,7 @@ class PPOConfig:
     vf_coef: float = 0.5         # peso de la pérdida del crítico
     max_grad_norm: float = 0.5   # recorte de la norma del gradiente
     target_kl: float | None = None  
+    anneal_lr: bool = True           # decaimiento lineal del learning rate
     seed: int = 42
     device: str = "auto"
 
