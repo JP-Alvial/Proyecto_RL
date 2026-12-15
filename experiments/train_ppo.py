@@ -1,14 +1,18 @@
-
 from __future__ import annotations
 
 import argparse
 import time
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")                                   
+import matplotlib.pyplot as plt                         
 import numpy as np
 
 from environments.gym_wrapper import GameOfLifeGymEnv
 from experiments.ppo import PPOAgent, PPOConfig
+
+WINDOW = 20                                             # ventana de la media móvil (en episodios)
 
 
 def build_env(args):
@@ -34,7 +38,7 @@ class VecEnv:
             reset_obs, _ = env.reset(seed=self.base_seed + i)
             obs.append(reset_obs)
         return np.stack(obs)
-    
+
     # Avanza un paso en todos los entornos en paralelo,devuelve los resultados vectorizados.
     def step(self, actions):
         obs_l, final_l = [], []
@@ -75,6 +79,60 @@ def evaluate(agent, env, n_episodes, seed):
     # Devuelve el retorno de cada episodio
     return np.asarray(returns)
 
+
+# Dibuja las curvas del entrenamiento en una sola figura.
+def plot_training(history, output_dir):
+
+    # Figura 1: retorno de cada episodio de entrenamiento 
+    fig, ax = plt.subplots(figsize=(10, 5))
+    returns = np.asarray(history["episode_returns"])
+    if len(returns):
+        x = np.arange(1, len(returns) + 1)
+        ax.plot(x, returns, alpha=0.3, label="Retorno por episodio")
+        if len(returns) >= WINDOW:
+            ma = np.convolve(returns, np.ones(WINDOW) / WINDOW, mode="valid")
+            ax.plot(x[WINDOW - 1:], ma, linewidth=2, label=f"Media móvil ({WINDOW})")
+        ax.legend()
+    ax.set(title="PPO: retorno por episodio (entrenamiento)",
+           xlabel="Episodio", ylabel="Retorno acumulado")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    path = output_dir / "ppo_reward_vs_episode.png"
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    print("Gráfica:", path)
+
+    # Figura 2: evaluación periódica 
+    fig, ax = plt.subplots(figsize=(10, 5))
+    if history["eval_t"]:
+        t = np.asarray(history["eval_t"])
+        m = np.asarray(history["eval_mean"])
+        s = np.asarray(history["eval_std"])
+        ax.plot(t, m, marker="o", label="Retorno medio de evaluación")
+        ax.fill_between(t, m - s, m + s, alpha=0.2)      
+        ax.legend()
+    ax.set(title="PPO: evaluación durante el entrenamiento",
+           xlabel="Timesteps", ylabel="Retorno medio")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    path = output_dir / "ppo_evaluation_vs_timesteps.png"
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    print("Gráfica:", path)
+
+    # Figura 3: entropía de la política en cada actualización.
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.plot(history["upd_t"], history["entropy"])
+    ax.set(title="PPO: entropía de la política",
+           xlabel="Timesteps", ylabel="Entropía")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    path = output_dir / "ppo_entropy.png"
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    print("Gráfica:", path)
+
 def train(agent, args, models_dir):
     c = agent.cfg
     vec = VecEnv(args, c.n_envs)
@@ -85,9 +143,14 @@ def train(agent, args, models_dir):
     batch = c.n_envs * c.n_steps                       # timesteps por actualización
     n_updates = int(np.ceil(args.total_timesteps / batch))
     ep_ret = np.zeros(c.n_envs)                        # retorno del episodio en curso
-    recent_returns = []                                
+    recent_returns = []
     timesteps, next_eval, best_mean = 0, args.eval_freq, -np.inf
     t0 = time.time()
+
+    # <-- GRÁFICO: registro de lo que se grafica al final
+    history = {"episode_returns": [],                   # retorno de cada episodio terminado
+               "eval_t": [], "eval_mean": [], "eval_std": [],   # evaluaciones periódicas
+               "upd_t": [], "entropy": []}              # entropía por actualización
 
     try:
         for update in range(1, n_updates + 1):
@@ -115,15 +178,21 @@ def train(agent, args, models_dir):
 
                 for i in np.where(done)[0]:
                     recent_returns.append(float(ep_ret[i]))
+                    history["episode_returns"].append(float(ep_ret[i]))   # <-- GRÁFICO
                     ep_ret[i] = 0.0
 
             # GAE y actualización PPO
             buf.compute_gae(agent.value(obs))
             stats = agent.update(buf)
+            history["upd_t"].append(timesteps)                            # <-- GRÁFICO
+            history["entropy"].append(stats["entropy"])                   # <-- GRÁFICO
 
-            # Evaluación periódica y  mejor modelo 
+            # Evaluación periódica y  mejor modelo
             if timesteps >= next_eval:
                 res = evaluate(agent, eval_env, args.eval_episodes, args.seed + 10_000)
+                history["eval_t"].append(timesteps)                       # <-- GRÁFICO
+                history["eval_mean"].append(float(res.mean()))            # <-- GRÁFICO
+                history["eval_std"].append(float(res.std()))              # <-- GRÁFICO
                 if res.mean() > best_mean:             # solo se guarda si mejora
                     best_mean = float(res.mean())
                     agent.save(models_dir / "best" / "best_model.pt")
@@ -141,6 +210,7 @@ def train(agent, args, models_dir):
     finally:
         vec.close()
         eval_env.close()
+    return history                                                        # <-- GRÁFICO
 
 
 def main():
@@ -167,7 +237,8 @@ def main():
     if a.eval_freq <= 0 or a.eval_episodes <= 0:
         p.error("eval-freq y eval-episodes deben ser positivos")
 
-    models = Path(a.output) / "models"
+    output_dir = Path(a.output)                                           # <-- GRÁFICO
+    models = output_dir / "models"
     (models / "best").mkdir(parents=True, exist_ok=True)
 
     # Solo se pasa lo que depende del experimento; el resto usa los valores de PPOConfig.
@@ -177,9 +248,10 @@ def main():
     print(f"Entrenando {a.total_timesteps:,} timesteps en {agent.device} "
           f"({cfg.n_envs} entornos)")
 
-    train(agent, a, models)
+    history = train(agent, a, models)                                     # <-- GRÁFICO
 
     agent.save(models / "ppo_final.pt")
+    plot_training(history, output_dir)                                    # <-- GRÁFICO
     print("Modelo final:", models / "ppo_final.pt")
     print("Mejor modelo:", models / "best" / "best_model.pt")
 

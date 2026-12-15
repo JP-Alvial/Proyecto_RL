@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import argparse
@@ -14,6 +13,9 @@ import numpy as np
 from stable_baselines3 import DQN
 
 from environments.gym_wrapper import GameOfLifeGymEnv
+from experiments.ppo import PPOAgent                                  
+
+AGENTS = ["dqn", "ppo", "random", "noop"]                             
 
 
 def create_env(args):
@@ -30,6 +32,7 @@ def run_episode(env, agent, model=None, seed=42):
 
     agent:
         - dqn
+        - ppo
         - random
         - noop
     """
@@ -53,6 +56,9 @@ def run_episode(env, agent, model=None, seed=42):
                 deterministic=True
             )
             action = int(action)
+
+        elif agent == "ppo":                                           
+            action = model.predict(obs)                               
 
         elif agent == "random":
             action = int(
@@ -92,12 +98,14 @@ def evaluate_agents(args):
 
     env = create_env(args)
 
-    model = DQN.load(
+    dqn_model = DQN.load(                                              
         args.model,
         device="auto"
     )
 
-    agents = ["dqn", "random", "noop"]
+    ppo_model = PPOAgent.load(args.ppo_model, device="auto")           
+
+    models = {"dqn": dqn_model, "ppo": ppo_model}                 
 
     results = []
 
@@ -111,12 +119,11 @@ def evaluate_agents(args):
             f"Episode {episode + 1}/{args.episodes}"
         )
 
-        for agent in agents:
-
+        for agent in AGENTS:                                           
             result = run_episode(
                 env=env,
                 agent=agent,
-                model=model if agent == "dqn" else None,
+                model=models.get(agent),                               
                 seed=seed
             )
 
@@ -174,10 +181,9 @@ def save_csv(results, output_dir):
 
 def plot_results(results, output_dir, window):
 
-    agents = ["dqn", "random", "noop"]
-
     labels = {
         "dqn": "DQN",
+        "ppo": "PPO",                                                  
         "random": "Random",
         "noop": "No intervention"
     }
@@ -189,7 +195,7 @@ def plot_results(results, output_dir, window):
         sharex=True
     )
 
-    for agent in agents:
+    for agent in AGENTS:                                               
 
         agent_data = [
             r for r in results
@@ -289,8 +295,6 @@ def plot_results(results, output_dir, window):
 
 def print_summary(results):
 
-    agents = ["dqn", "random", "noop"]
-
     print("\n" + "=" * 65)
     print("RESUMEN DE EVALUACIÓN")
     print("=" * 65)
@@ -302,7 +306,7 @@ def print_summary(results):
         f"{'Intervenciones':<15}"
     )
 
-    for agent in agents:
+    for agent in AGENTS:                                              
 
         data = [
             r for r in results
@@ -330,13 +334,19 @@ def print_summary(results):
 def main():
 
     parser = argparse.ArgumentParser(
-        description="Comparación DQN vs Random vs No-op"
+        description="Comparación DQN vs PPO vs Random vs No-op"       
     )
 
     parser.add_argument(
         "--model",
         type=str,
         default="results/dqn/models/best/best_model.zip"
+    )
+
+    parser.add_argument(                                               
+        "--ppo-model",
+        type=str,
+        default="results/ppo/models/best/best_model.pt"
     )
 
     parser.add_argument(
@@ -378,7 +388,7 @@ def main():
     parser.add_argument(
         "--output",
         type=str,
-        default="results/dqn/comparison"
+        default="results/comparison"                                  
     )
 
     args = parser.parse_args()
@@ -391,6 +401,9 @@ def main():
 
     if not Path(args.model).exists():
         parser.error(f"No se encontró el modelo: {args.model}")
+
+    if not Path(args.ppo_model).exists():                              
+        parser.error(f"No se encontró el modelo PPO: {args.ppo_model}")
 
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -410,4 +423,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
