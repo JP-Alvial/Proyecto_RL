@@ -1,4 +1,4 @@
-# Implementacion de PPO desde '
+# Implementacion de PPO desde 0
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass

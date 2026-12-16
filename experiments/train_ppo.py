@@ -147,7 +147,6 @@ def train(agent, args, models_dir):
     timesteps, next_eval, best_mean = 0, args.eval_freq, -np.inf
     t0 = time.time()
 
-    # <-- GRÁFICO: registro de lo que se grafica al final
     history = {"episode_returns": [],                   # retorno de cada episodio terminado
                "eval_t": [], "eval_mean": [], "eval_std": [],   # evaluaciones periódicas
                "upd_t": [], "entropy": []}              # entropía por actualización
@@ -215,7 +214,7 @@ def train(agent, args, models_dir):
 
 def main():
     p = argparse.ArgumentParser(description="Entrenamiento PPO propio en Game of Life.")
-    # Experimento (los hiperparámetros de PPO se definen en PPOConfig, en ppo.py)
+    # Experimento (los hiperparámetros de PPO se definen en PPOConfig)
     p.add_argument("--policy", choices=["mlp", "cnn"], default="mlp")
     p.add_argument("--total-timesteps", type=int, default=500_000)
     p.add_argument("--grid-size", type=int, default=10)
@@ -241,7 +240,7 @@ def main():
     models = output_dir / "models"
     (models / "best").mkdir(parents=True, exist_ok=True)
 
-    # Solo se pasa lo que depende del experimento; el resto usa los valores de PPOConfig.
+    # Solo se pasa lo que depende del experimento, el resto usa los valores de PPOConfig.
     cfg = PPOConfig(grid_size=a.grid_size, arch=a.policy, seed=a.seed, device=a.device)
     agent = PPOAgent(cfg)
     print(f"Arquitectura={a.policy}; acciones={cfg.n_actions}")
