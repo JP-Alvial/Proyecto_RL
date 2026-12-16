@@ -14,6 +14,20 @@ class GameOfLifeEnv():
         self.max_generations = max_generations
         self.seed = seed
         self.reset()
+
+    
+    def local_density(self, grid, row, col):
+
+        n = self.grid_size
+        alive = 0
+
+        for i in range(row - 1, row + 2):
+            for j in range(col - 1, col + 2):
+
+                alive += grid[i % n, j % n]
+
+        return alive / 9.0
+
         
     def step(self, action):
         
@@ -23,8 +37,13 @@ class GameOfLifeEnv():
         if action != None:
             row = action // self.grid_size
             col = action % self.grid_size
+
+            density_before = self.local_density(aux_grid, row, col)
             aux_grid[row, col] = 1
-#         print('steita sq, predi evol:\n', aux_grid)
+
+        else:
+            density_before = 0
+
 
         
         # evolution by game rules
@@ -43,8 +62,29 @@ class GameOfLifeEnv():
                 else: 
                     self.state[row][col] = 0
           
+        # Recompensa local
+        if action is not None:
 
-        reward = np.sum(self.state) / self.grid_size ** 2
+            density_after = self.local_density(self.state, row, col)
+            reward_local = density_after - density_before
+
+        else:
+            reward_local = 0.0
+
+        # Densidad actual
+        current_density = np.mean(self.state)
+        # Cambio de densidad
+        delta_density = current_density - self.previous_density
+        # Peso temporal
+        alpha = 0
+        beta = 1
+        gamma = 0
+        # Recompensa
+        reward = alpha * current_density + beta * delta_density + gamma * reward_local
+        # Actualizar referencia temporal
+        self.previous_density = current_density
+
+        # reward = np.sum(self.state) / self.grid_size ** 2
         self.generation += 1
 		
         if self.save_states:
@@ -85,6 +125,7 @@ class GameOfLifeEnv():
                 grid[row][col] = 1 if grid[row][col] < self.density else 0
                 
         self.state = grid.astype(int)
+        self.previous_density = np.mean(self.state)
         
         if self.save_states:
             self.states = np.zeros((self.max_generations + 3 , n, n))

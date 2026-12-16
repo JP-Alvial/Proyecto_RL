@@ -9,59 +9,93 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn as nn
+import gymnasium as gym
+from gymnasium import spaces
+from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
 from stable_baselines3 import DQN
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.results_plotter import load_results, ts2xy
-from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from stable_baselines3.common.utils import set_random_seed
 
 from environments.gym_wrapper import GameOfLifeGymEnv
 
 
-class OneConvExtractor(BaseFeaturesExtractor):
-    """
-    Extractor para observaciones 2D del Juego de la Vida.
+# Convierte el tablero N x N en una observación de imagen (1, N, N),
+# sin redimensionarlo. Se conservan exactamente las células originales.
+class GridToImage20(gym.ObservationWrapper):
+    def __init__(self, env):
+        super().__init__(env)
 
-    Arquitectura:
-        tablero (N x N)
-        -> 1 capa convolucional (1 canal -> 16 filtros, kernel 3x3)
-        -> ReLU
-        -> MaxPool 2x2
-        -> Adaptive Average Pool 5x5
-        -> Flatten (400 características)
-
-    Después, DQN aplica las dos capas densas ocultas definidas en net_arch.
-    """
-
-    def __init__(self, observation_space, features_dim: int = 400):
-        if len(observation_space.shape) != 2:
+        if len(env.observation_space.shape) != 2:
             raise ValueError(
                 "Se esperaba una observación 2D (alto, ancho), "
-                f"pero se recibió {observation_space.shape}."
+                f"pero se recibió {env.observation_space.shape}."
             )
 
+        height, width = env.observation_space.shape
+        self.observation_space = spaces.Box(
+            low=0,
+            high=255,
+            shape=(1, height, width),
+            dtype=np.uint8,
+        )
+
+    def observation(self, observation):
+        # Convertir primero a un tipo que pueda representar 255.
+        # El entorno original puede entregar el tablero como int8.
+        grid = np.asarray(observation, dtype=np.float32)
+
+        if grid.ndim != 2:
+            raise ValueError(
+                f"Se esperaba una observación 2D, se recibió {grid.shape}."
+            )
+
+        # El Juego de la Vida usa estados binarios: 0 = muerta, 1 = viva.
+        # Se convierte a 0/255 para que SB3 trate la entrada como imagen
+        # y la normalice internamente a [0, 1].
+        grid = np.clip(grid, 0.0, 1.0)
+        image_uint8 = (grid * 255.0).astype(np.uint8)
+
+        return np.expand_dims(image_uint8, axis=0)
+
+
+class GameOfLifeCNN(BaseFeaturesExtractor):
+    """
+    Extractor convolucional para tableros pequeños (por ejemplo, 20x20).
+
+    Usa convoluciones 3x3 con padding para conservar la información espacial.
+    Adaptive pooling permite mantener una dimensión de salida fija.
+    """
+
+    def __init__(self, observation_space: spaces.Box, features_dim: int = 256):
         super().__init__(observation_space, features_dim)
 
+        n_input_channels = observation_space.shape[0]
+
         self.cnn = nn.Sequential(
-            nn.Conv2d(
-                in_channels=1,
-                out_channels=16,
-                kernel_size=3,
-                stride=1,
-                padding=1,
-            ),
+            nn.Conv2d(n_input_channels, 32, kernel_size=3, stride=1, padding=1),
             nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2, stride=2),
+            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(64, 64, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
             nn.AdaptiveAvgPool2d((5, 5)),
             nn.Flatten(),
         )
 
+        with torch.no_grad():
+            sample = torch.as_tensor(observation_space.sample()[None]).float()
+            n_flatten = self.cnn(sample).shape[1]
+
+        self.linear = nn.Sequential(
+            nn.Linear(n_flatten, features_dim),
+            nn.ReLU(),
+        )
+
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        # SB3 entrega (batch, alto, ancho). Conv2d espera (batch, canales, alto, ancho).
-        x = observations.unsqueeze(1).float()
-        return self.cnn(x)
+        return self.linear(self.cnn(observations))
 
 
 def build_env(args, seed: int, monitor_path: Path):
@@ -70,6 +104,7 @@ def build_env(args, seed: int, monitor_path: Path):
         density=args.density,
         max_generations=args.max_generations,
     )
+    env = GridToImage20(env)
     env = Monitor(env, filename=str(monitor_path))
     env.reset(seed=seed)
     return env
@@ -90,7 +125,7 @@ def plot_logs(log_dir: Path, output_dir: Path, window: int):
                     label=f"Media móvil ({window})",
                 )
             ax.set(
-                title="CNN-DQN: recompensa vs episodio",
+                title="CNN-DQN (CNN personalizada 20x20): recompensa vs episodio",
                 xlabel="Episodio",
                 ylabel="Retorno acumulado",
             )
@@ -114,7 +149,7 @@ def plot_logs(log_dir: Path, output_dir: Path, window: int):
         ax.plot(timesteps, mean, marker="o", label="Retorno medio de evaluación")
         ax.fill_between(timesteps, mean - std, mean + std, alpha=0.2)
         ax.set(
-            title="CNN-DQN: evaluación durante entrenamiento",
+            title="CNN-DQN (CNN personalizada 20x20): evaluación durante entrenamiento",
             xlabel="Timesteps",
             ylabel="Retorno medio",
         )
@@ -127,7 +162,7 @@ def plot_logs(log_dir: Path, output_dir: Path, window: int):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Entrenamiento DQN con una capa convolucional y dos capas densas ocultas."
+        description="Entrenamiento DQN con CNN personalizada sobre el tablero original."
     )
     parser.add_argument("--total-timesteps", type=int, default=200_000)
     parser.add_argument("--grid-size", type=int, default=20)
@@ -185,16 +220,18 @@ def main():
         deterministic=True,
     )
 
-    # Una convolución + dos capas densas ocultas de 256 neuronas cada una.
-    policy_kwargs = {
-        "features_extractor_class": OneConvExtractor,
-        "features_extractor_kwargs": {"features_dim": 400},
-        "net_arch": [256, 256],
-    }
+    # Se conserva CnnPolicy y todos los hiperparámetros originales,
+    # pero se reemplaza NatureCNN por un extractor apto para entradas 20x20.
+    policy_kwargs = dict(
+        features_extractor_class=GameOfLifeCNN,
+        features_extractor_kwargs=dict(features_dim=256),
+        normalize_images=True,
+    )
 
     model = DQN(
-        "MlpPolicy",
+        "CnnPolicy",
         train_env,
+        policy_kwargs=policy_kwargs,
         learning_rate=args.learning_rate,
         buffer_size=args.buffer_size,
         learning_starts=args.learning_starts,
@@ -205,17 +242,16 @@ def main():
         target_update_interval=args.target_update_interval,
         exploration_fraction=args.exploration_fraction,
         exploration_final_eps=args.exploration_final_eps,
-        policy_kwargs=policy_kwargs,
         tensorboard_log=str(logs_dir / "tensorboard") if args.tensorboard else None,
         verbose=1,
         seed=args.seed,
         device="auto",
     )
 
-    print(f"Observación: {train_env.observation_space}")
+    print(f"Observación original: {train_env.unwrapped.observation_space}")
+    print(f"Observación para CNN: {train_env.observation_space}")
     print(f"Acciones: {train_env.action_space.n}")
-    print("Extractor: Conv2D(1 -> 16, kernel=3x3) + MaxPool + AdaptiveAvgPool")
-    print("Capas densas ocultas: 256 -> 256")
+    print("Extractor: GameOfLifeCNN (entrada sin redimensionar)")
     print(f"Entrenando {args.total_timesteps:,} timesteps en {model.device}")
 
     model.learn(

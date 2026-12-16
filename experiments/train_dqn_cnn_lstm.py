@@ -72,8 +72,10 @@ class TemporalObservationWrapper(gym.Wrapper):
 
 class CNNLSTMExtractor(BaseFeaturesExtractor):
     """
-    CNN para patrones espaciales + LSTM para una ventana temporal.
-    La LSTM procesa la secuencia de cada observación y usa su última salida.
+    Extractor CNN-LSTM para tableros de Game of Life.
+
+    La CNN extrae características espaciales de cada tablero (20x20).
+    La LSTM procesa en orden las características de los últimos T tableros.
     """
 
     def __init__(
@@ -84,16 +86,31 @@ class CNNLSTMExtractor(BaseFeaturesExtractor):
     ):
         super().__init__(observation_space, features_dim)
 
+        if len(observation_space.shape) != 3:
+            raise ValueError(
+                "CNNLSTMExtractor espera observaciones con forma "
+                "(history_length, height, width), pero recibió "
+                f"{observation_space.shape}."
+            )
+
+        self.history_length, self.height, self.width = observation_space.shape
+
+        # CNN espacial: procesa cada generación como una imagen de un canal.
+        # No se redimensiona el tablero: se conserva su resolución original.
         self.cnn = nn.Sequential(
-            nn.Conv2d(1, 16, kernel_size=3, stride=1, padding=1),
+            nn.Conv2d(1, 32, kernel_size=3, stride=1, padding=1),
             nn.ReLU(),
-            nn.MaxPool2d(kernel_size=2, stride=2),
+            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(64, 64, kernel_size=3, stride=1, padding=1),
+            nn.ReLU(),
             nn.AdaptiveAvgPool2d((5, 5)),
             nn.Flatten(),
         )
 
-        cnn_features_dim = 16 * 5 * 5
+        cnn_features_dim = 64 * 5 * 5
 
+        # LSTM temporal: recibe una secuencia de vectores CNN, uno por tablero.
         self.lstm = nn.LSTM(
             input_size=cnn_features_dim,
             hidden_size=lstm_hidden_size,
@@ -107,20 +124,40 @@ class CNNLSTMExtractor(BaseFeaturesExtractor):
         )
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        # Entrada SB3: (batch, tiempo, alto, ancho)
+        # Entrada: (batch, history_length, height, width).
+        if observations.ndim != 4:
+            raise ValueError(
+                "Se esperaba un tensor 4D "
+                "(batch, tiempo, alto, ancho), pero se recibió "
+                f"{tuple(observations.shape)}."
+            )
+
         batch_size, history, height, width = observations.shape
 
-        # Procesa cada tablero de la secuencia como una imagen de 1 canal.
+        if (history, height, width) != (
+            self.history_length, self.height, self.width
+        ):
+            raise ValueError(
+                "Dimensiones temporales/espaciales inesperadas: "
+                f"{tuple(observations.shape)}; se esperaba por muestra "
+                f"{(self.history_length, self.height, self.width)}."
+            )
+
+        # Cada tablero se procesa como una imagen independiente.
         x = observations.reshape(
             batch_size * history, 1, height, width
         ).float()
 
+        # Características espaciales por generación.
         x = self.cnn(x)
 
-        # Recupera la dimensión temporal: (batch, tiempo, características).
+        # Reconstruye la secuencia: (batch, tiempo, características CNN).
         x = x.reshape(batch_size, history, -1)
 
+        # La LSTM modela la evolución temporal del tablero.
         lstm_output, _ = self.lstm(x)
+
+        # Usa la salida correspondiente a la generación más reciente.
         x = lstm_output[:, -1, :]
 
         return self.projection(x)
@@ -160,7 +197,7 @@ def plot_logs(log_dir: Path, output_dir: Path, window: int):
                 )
 
             ax.set(
-                title="CNN-LSTM-DQN: recompensa por episodio",
+                title="CNN-LSTM-DQN 20x20: recompensa por episodio",
                 xlabel="Episodio",
                 ylabel="Retorno acumulado",
             )
@@ -197,7 +234,7 @@ def plot_logs(log_dir: Path, output_dir: Path, window: int):
             alpha=0.2,
         )
         ax.set(
-            title="CNN-LSTM-DQN: evaluación durante entrenamiento",
+            title="CNN-LSTM-DQN 20x20: evaluación durante entrenamiento",
             xlabel="Timesteps",
             ylabel="Retorno medio",
         )
